@@ -15,23 +15,11 @@
       <p class="sub">Третий мир: Война королей — замки, свои владения, кандидаты и разведка</p>
     </div>
     <div class="topbar-actions">
-      <button class="btn" id="btn-export">Экспорт JSON</button>
-      <button class="btn" id="btn-export-csv">Экспорт CSV</button>
-      <label class="btn file-btn">Импорт JSON
-        <input type="file" id="file-import" accept=".json,application/json" hidden>
-      </label>
       <button class="btn" id="btn-sync">☁ Синхронизация</button>
-      <button class="btn ghost" id="btn-raw">Данные</button>
     </div>
   </header>
 
-  <div class="note" id="storage-note"></div>
   <div class="js-error" id="js-error" hidden></div>
-
-  <div class="banner" id="empty-banner" hidden>
-    <span>База пуста. Вносите данные вручную — всё сохраняется автоматически.</span>
-    <button class="link-btn" id="btn-load-demo">Загрузить пример</button>
-  </div>
 
   <nav class="tabs" id="tabs">
     <button class="tab is-active" data-tab="scout">Разведка <span class="count" id="count-scout">0</span></button>
@@ -39,29 +27,6 @@
     <button class="tab" data-tab="mine">Мои замки <span class="count" id="count-mine">0</span></button>
     <button class="tab" data-tab="candidates">Потенциальные замки <span class="count" id="count-candidates">0</span></button>
   </nav>
-
-  <section class="toolbar">
-    <label class="field search">
-      <span>🔍 Поиск</span>
-      <input id="search" type="search" placeholder="координаты, игрок, заметка, метка…">
-    </label>
-    <label class="field">
-      <span>Сортировка</span>
-      <select id="sort">
-        <option value="dist">по расстоянию до моего замка</option>
-        <option value="coords">по координатам</option>
-        <option value="date">по дате (новые сверху)</option>
-        <option value="alpha">по алфавиту</option>
-      </select>
-    </label>
-    <div class="radius">
-      <label class="field">
-        <span>💡 Радиус, клеток</span>
-        <input id="radius" type="number" min="1" max="500" value="10">
-      </label>
-      <label class="check"><input type="checkbox" id="radius-on"> подсветка</label>
-    </div>
-  </section>
 
   <main>
 
@@ -266,7 +231,7 @@
         <input id="sync-url" type="text" placeholder="https://..." autocomplete="off">
       </label>
 
-      <label class="check"><input type="checkbox" id="sync-auto"> Автосохранение на сервер после каждого изменения</label>
+      <label class="check"><input type="checkbox" id="sync-auto"> Автосинхронизация (отправка после правок + проверка сервера каждые 15 секунд)</label>
 
       <div class="sync-actions">
         <button class="btn primary" type="button" id="sync-create">Создать хранилище</button>
@@ -286,22 +251,6 @@
         </ol>
       </details>
     </div>
-  </div>
-</div>
-
-<div class="modal" id="modal-raw" hidden>
-  <div class="modal-card">
-    <header class="modal-head">
-      <h2>Данные базы</h2>
-      <button class="icon-btn" type="button" id="btn-close-raw" title="Закрыть">✕</button>
-    </header>
-    <pre id="raw-json"></pre>
-    <footer class="modal-foot">
-      <button class="btn" id="btn-copy-raw">Копировать</button>
-      <button class="btn" id="btn-download-raw">Скачать JSON</button>
-      <button class="btn ghost" id="btn-demo-raw">Загрузить пример</button>
-      <button class="btn danger" id="btn-clear-all">Очистить всё</button>
-    </footer>
   </div>
 </div>
 

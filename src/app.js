@@ -41,9 +41,13 @@ function emptyState() {
   return { castles: [], mine: [], candidates: [], targets: [], scouts: [] };
 }
 
+// Время последнего локального изменения — по нему сравниваем с сервером.
+let lastChangeAt = Date.now();
+
 function snapshot() {
   return {
-    version: 2,
+    version: 3,
+    updatedAt: lastChangeAt,
     castles: state.castles,
     mine: state.mine,
     candidates: state.candidates,
@@ -129,14 +133,19 @@ const storageAvailable = (() => {
   }
 })();
 
-function saveState() {
-  if (storageAvailable) {
-    try {
-      localStorage.setItem(STORE_KEY, JSON.stringify(snapshot()));
-    } catch (err) {
-      /* переполнение или запрет — работаем в памяти */
-    }
+// Только запись в браузер, без обращения к серверу.
+function saveLocal() {
+  if (!storageAvailable) return;
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(snapshot()));
+  } catch (err) {
+    /* переполнение или запрет — работаем в памяти */
   }
+}
+
+function saveState() {
+  lastChangeAt = Date.now();
+  saveLocal();
   scheduleSync();
 }
 
@@ -685,15 +694,9 @@ function renderMineNames() {
   el.innerHTML = state.mine.map((m) => `<option value="${esc(m.name)}"></option>`).join('');
 }
 
-function renderBanner() {
-  const el = $('#empty-banner');
-  if (el) el.hidden = !isEmpty();
-}
-
 function renderAll() {
   renderCounts();
   renderMineNames();
-  renderBanner();
   renderTargets();
   renderScouts();
   renderCastles();
@@ -1345,6 +1348,7 @@ const sync = {
   auto: false,
   busy: false,
   timer: null,
+  pollTimer: null,
 };
 
 function loadSyncConfig() {
@@ -1387,13 +1391,14 @@ function syncStatus(msg, kind) {
   el.className = 'sync-status' + (kind ? ` ${kind}` : '');
 }
 
-async function syncRequest(method, url, body) {
+async function syncRequest(method, url, body, extraHeaders) {
   if (typeof fetch !== 'function') {
     throw new Error('в этом окне нет доступа к сети — откройте приложение на хостинге');
   }
 
   const headers = { 'Content-Type': 'application/json' };
   if (sync.provider === 'jsonbin') headers['X-Master-Key'] = sync.key;
+  if (extraHeaders) Object.assign(headers, extraHeaders);
 
   const res = await fetch(url, {
     method,
@@ -1417,7 +1422,10 @@ async function syncCreate() {
 
   syncStatus('Создаю хранилище…');
   try {
-    const data = await syncRequest('POST', 'https://api.jsonbin.io/v3/b', snapshot());
+    const data = await syncRequest('POST', 'https://api.jsonbin.io/v3/b', snapshot(), {
+      'X-Bin-Name': 'tw3-castle-base',
+      'X-Bin-Private': 'true',
+    });
     const id = data && data.metadata && data.metadata.id;
     if (!id) throw new Error('сервер не вернул ID');
 
@@ -1454,38 +1462,71 @@ async function syncPush(silent) {
   }
 }
 
-async function syncPull() {
+// Забирает данные с сервера, если там версия новее локальной.
+async function syncPull(manual) {
   if (!syncReady()) {
-    syncStatus('Заполните ключ и ID хранилища', 'err');
-    return;
+    if (manual) syncStatus('Заполните ключ и ID хранилища', 'err');
+    return false;
   }
-  if (sync.busy) return;
+  if (sync.busy) return false;
 
   sync.busy = true;
-  syncStatus('Загружаю с сервера…');
+  if (manual) syncStatus('Загружаю с сервера…');
 
   try {
     const url = sync.provider === 'jsonbin' ? `https://api.jsonbin.io/v3/b/${sync.binId}/latest` : sync.url;
     const data = await syncRequest('GET', url);
     const payload = sync.provider === 'jsonbin' ? data.record : data;
 
-    applyState(payload);
-    saveState();
-    renderAll();
+    const remoteAt = Number(payload && payload.updatedAt) || 0;
 
-    syncStatus('Данные загружены с сервера', 'ok');
-    toast('Данные загружены с сервера');
+    // Принудительная загрузка — всегда. Автоматическая — только если сервер новее.
+    if (manual || remoteAt > lastChangeAt) {
+      applyState(payload);
+      lastChangeAt = remoteAt || Date.now();
+      saveLocal();
+      renderAll();
+
+      syncStatus(`Данные обновлены с сервера — ${new Date().toLocaleTimeString('ru-RU')}`, 'ok');
+      if (manual) toast('Данные загружены с сервера');
+      return true;
+    }
+
+    if (manual) {
+      syncStatus('На сервере нет изменений новее ваших', 'ok');
+      toast('Данные уже актуальны');
+    }
+    return false;
   } catch (err) {
-    syncStatus(`Ошибка загрузки: ${err.message}`, 'err');
+    if (manual) syncStatus(`Ошибка загрузки: ${err.message}`, 'err');
+    return false;
   } finally {
     sync.busy = false;
   }
 }
 
 function scheduleSync() {
-  if (!sync.auto || !syncReady() || sync.busy) return;
+  if (!sync.auto || !syncReady()) return;
+
   clearTimeout(sync.timer);
-  sync.timer = setTimeout(() => syncPush(true), 1500);
+  sync.timer = setTimeout(() => {
+    if (sync.busy) {
+      scheduleSync();
+      return;
+    }
+    syncPush(true);
+  }, 1500);
+}
+
+// Опрос сервера: подтягивает чужие изменения, пока вкладка открыта.
+function startAutoPoll() {
+  if (sync.pollTimer) clearInterval(sync.pollTimer);
+
+  sync.pollTimer = setInterval(() => {
+    if (!sync.auto || !syncReady() || sync.busy) return;
+    if (document.visibilityState !== 'visible') return;
+    syncPull(false);
+  }, 15000);
 }
 
 /* ============================================================
@@ -1505,53 +1546,6 @@ function init() {
       $$('.tab').forEach((t) => t.classList.toggle('is-active', t === btn));
       $$('.panel').forEach((p) => p.classList.toggle('is-active', p.id === `panel-${ui.tab}`));
 
-      const toolbar = $('.toolbar');
-      if (toolbar) toolbar.hidden = ui.tab === 'mine';
-
-      // Поиск нужен только на вкладке «Замки».
-      const searchField = $('.toolbar .search');
-      if (searchField) searchField.hidden = ui.tab !== 'castles';
-
-      if (ui.tab !== 'castles' && ui.search) {
-        ui.search = '';
-        const s = $('#search');
-        if (s) s.value = '';
-        renderAll();
-      }
-    });
-  }
-
-  /* --- фильтры --- */
-  const search = $('#search');
-  if (search) {
-    search.addEventListener('input', (e) => {
-      ui.search = e.target.value;
-      renderAll();
-    });
-  }
-
-  const sort = $('#sort');
-  if (sort) {
-    sort.addEventListener('change', (e) => {
-      ui.sort = e.target.value;
-      renderAll();
-    });
-  }
-
-  const radius = $('#radius');
-  if (radius) {
-    radius.addEventListener('input', (e) => {
-      const v = toInt(e.target.value);
-      ui.radius = v === null ? 0 : Math.max(0, v);
-      renderAll();
-    });
-  }
-
-  const radiusOn = $('#radius-on');
-  if (radiusOn) {
-    radiusOn.addEventListener('change', (e) => {
-      ui.radiusOn = e.target.checked;
-      renderAll();
     });
   }
 
@@ -1720,49 +1714,7 @@ function init() {
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     closeEdit();
-    const raw = $('#modal-raw');
-    if (raw) raw.hidden = true;
   });
-
-  /* --- экспорт --- */
-  const btnExport = $('#btn-export');
-  if (btnExport) {
-    btnExport.addEventListener('click', () => {
-      download(`baza-zamkov_${stamp()}.json`, serialize(), 'application/json');
-      toast('JSON выгружен');
-    });
-  }
-
-  const btnExportCsv = $('#btn-export-csv');
-  if (btnExportCsv) {
-    btnExportCsv.addEventListener('click', () => {
-      const kind = ui.tab === 'scout' ? 'targets' : ui.tab;
-      download(`${kind}_${stamp()}.csv`, csvFor(kind), 'text/csv;charset=utf-8');
-      toast('CSV выгружен');
-    });
-  }
-
-  const fileImport = $('#file-import');
-  if (fileImport) {
-    fileImport.addEventListener('change', (e) => {
-      const file = e.target.files && e.target.files[0];
-      if (!file) return;
-
-      const reader = new FileReader();
-      reader.onload = () => {
-        try {
-          applyState(JSON.parse(String(reader.result)));
-          saveState();
-          renderAll();
-          toast('База загружена из файла');
-        } catch (err) {
-          toast('Не удалось прочитать JSON');
-        }
-      };
-      reader.readAsText(file);
-      e.target.value = '';
-    });
-  }
 
   /* --- синхронизация --- */
   loadSyncConfig();
@@ -1840,7 +1792,16 @@ function init() {
     syncAuto.addEventListener('change', (e) => {
       sync.auto = e.target.checked;
       saveSyncConfig();
-      syncStatus(sync.auto ? 'Автосохранение включено' : 'Автосохранение выключено', 'ok');
+
+      if (sync.auto) {
+        startAutoPoll();
+        syncStatus('Автосинхронизация включена: отправка после правок и проверка сервера каждые 15 секунд', 'ok');
+        syncPull(false);
+      } else {
+        if (sync.pollTimer) clearInterval(sync.pollTimer);
+        sync.pollTimer = null;
+        syncStatus('Автосинхронизация выключена', 'ok');
+      }
     });
   }
 
@@ -1851,7 +1812,19 @@ function init() {
   if (syncPushBtn) syncPushBtn.addEventListener('click', () => syncPush(false));
 
   const syncPullBtn = $('#sync-pull');
-  if (syncPullBtn) syncPullBtn.addEventListener('click', () => syncPull());
+  if (syncPullBtn) syncPullBtn.addEventListener('click', () => syncPull(true));
+
+  // Вернулись на вкладку — сразу проверяем сервер.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (!sync.auto || !syncReady() || sync.busy) return;
+    syncPull(false);
+  });
+
+  window.addEventListener('focus', () => {
+    if (!sync.auto || !syncReady() || sync.busy) return;
+    syncPull(false);
+  });
 
   if (syncModal) {
     syncModal.addEventListener('click', (e) => {
@@ -1859,106 +1832,20 @@ function init() {
     });
   }
 
-  /* --- окно данных --- */
-  const rawModal = $('#modal-raw');
-
-  const btnRaw = $('#btn-raw');
-  if (btnRaw) {
-    btnRaw.addEventListener('click', () => {
-      const pre = $('#raw-json');
-      if (pre) pre.textContent = serialize();
-      if (rawModal) rawModal.hidden = false;
-    });
-  }
-
-  const btnCloseRaw = $('#btn-close-raw');
-  if (btnCloseRaw) {
-    btnCloseRaw.addEventListener('click', () => {
-      if (rawModal) rawModal.hidden = true;
-    });
-  }
-
-  if (rawModal) {
-    rawModal.addEventListener('click', (e) => {
-      if (e.target === rawModal) rawModal.hidden = true;
-    });
-  }
-
-  const btnCopyRaw = $('#btn-copy-raw');
-  if (btnCopyRaw) {
-    btnCopyRaw.addEventListener('click', async () => {
-      const pre = $('#raw-json');
-      const text = pre ? pre.textContent : '';
-      try {
-        await navigator.clipboard.writeText(text);
-        toast('Скопировано в буфер');
-      } catch (err) {
-        if (pre) {
-          const range = document.createRange();
-          range.selectNodeContents(pre);
-          const sel = window.getSelection();
-          sel.removeAllRanges();
-          sel.addRange(range);
-        }
-        toast('Текст выделен — нажмите Ctrl+C');
-      }
-    });
-  }
-
-  const btnDownloadRaw = $('#btn-download-raw');
-  if (btnDownloadRaw) {
-    btnDownloadRaw.addEventListener('click', () => {
-      download(`baza-zamkov_${stamp()}.json`, serialize(), 'application/json');
-      toast('JSON выгружен');
-    });
-  }
-
-  const loadDemo = () => {
-    applyState(demoState());
-    saveState();
-    renderAll();
-    toast('Загружен пример');
-  };
-
-  const btnDemoRaw = $('#btn-demo-raw');
-  if (btnDemoRaw) {
-    btnDemoRaw.addEventListener('click', () => {
-      loadDemo();
-      if (rawModal) rawModal.hidden = true;
-    });
-  }
-
-  const btnLoadDemo = $('#btn-load-demo');
-  if (btnLoadDemo) btnLoadDemo.addEventListener('click', loadDemo);
-
-  const btnClearAll = $('#btn-clear-all');
-  if (btnClearAll) {
-    btnClearAll.addEventListener('click', () => {
-      applyState(emptyState());
-      clearStore();
-      if (rawModal) rawModal.hidden = true;
-      renderAll();
-      toast('База очищена');
-    });
-  }
-
   /* --- старт --- */
   const saved = loadState();
   applyState(saved || emptyState());
-
-  const note = $('#storage-note');
-  if (note) {
-    note.textContent = storageAvailable
-      ? 'Автосохранение включено: данные хранятся в этом браузере. Для переноса используйте экспорт JSON.'
-      : 'Автосохранение недоступно в этом окне — данные живут до перезагрузки. Выгружайте базу в JSON.';
-    note.classList.toggle('warn', !storageAvailable);
-  }
-
-  // Стартовая вкладка — «Разведка»: поиск там не нужен.
-  const startSearch = $('.toolbar .search');
-  if (startSearch) startSearch.hidden = ui.tab !== 'castles';
+  if (saved && Number(saved.updatedAt)) lastChangeAt = Number(saved.updatedAt);
 
   renderAll();
+
+  // Автосинхронизация: подтягиваем сервер при запуске и включаем опрос.
+  if (sync.auto && syncReady()) {
+    startAutoPoll();
+    syncPull(false).then((pulled) => {
+      if (!pulled) syncPush(true);
+    });
+  }
 }
 
 window.addEventListener('error', (e) => {
