@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>База данных — Третий мир: Война королей</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <h1>🏰 База данных</h1>
+      <p class="sub">Третий мир: Война королей — замки, свои владения, кандидаты и разведка</p>
+    </div>
+    <div class="topbar-actions">
+      <button class="btn" id="btn-export">Экспорт JSON</button>
+      <button class="btn" id="btn-export-csv">Экспорт CSV</button>
+      <label class="btn file-btn">Импорт JSON
+        <input type="file" id="file-import" accept=".json,application/json" hidden>
+      </label>
+      <button class="btn" id="btn-sync">☁ Синхронизация</button>
+      <button class="btn ghost" id="btn-raw">Данные</button>
+    </div>
+  </header>
+
+  <div class="note" id="storage-note"></div>
+  <div class="js-error" id="js-error" hidden></div>
+
+  <div class="banner" id="empty-banner" hidden>
+    <span>База пуста. Вносите данные вручную — всё сохраняется автоматически.</span>
+    <button class="link-btn" id="btn-load-demo">Загрузить пример</button>
+  </div>
+
+  <nav class="tabs" id="tabs">
+    <button class="tab is-active" data-tab="scout">Разведка <span class="count" id="count-scout">0</span></button>
+    <button class="tab" data-tab="castles">Замки <span class="count" id="count-castles">0</span></button>
+    <button class="tab" data-tab="mine">Мои замки <span class="count" id="count-mine">0</span></button>
+    <button class="tab" data-tab="candidates">Потенциальные замки <span class="count" id="count-candidates">0</span></button>
+  </nav>
+
+  <section class="toolbar">
+    <label class="field search">
+      <span>🔍 Поиск</span>
+      <input id="search" type="search" placeholder="координаты, игрок, заметка, метка…">
+    </label>
+    <label class="field">
+      <span>Сортировка</span>
+      <select id="sort">
+        <option value="dist">по расстоянию до моего замка</option>
+        <option value="coords">по координатам</option>
+        <option value="date">по дате (новые сверху)</option>
+        <option value="alpha">по алфавиту</option>
+      </select>
+    </label>
+    <div class="radius">
+      <label class="field">
+        <span>💡 Радиус, клеток</span>
+        <input id="radius" type="number" min="1" max="500" value="10">
+      </label>
+      <label class="check"><input type="checkbox" id="radius-on"> подсветка</label>
+    </div>
+  </section>
+
+  <main>
+
+    <!-- РАЗВЕДКА -->
+    <section class="panel is-active" id="panel-scout">
+      <div class="section-head">
+        <h2>🎯 Куда отправляем разведку</h2>
+        <p>Введите координаты — покажу, из какого вашего замка ближе отправить.</p>
+      </div>
+
+      <form class="add-form" id="form-scout">
+        <label class="field narrow"><span>X</span><input id="scout-x" type="text" inputmode="numeric" placeholder="0" autocomplete="off"></label>
+        <label class="field narrow"><span>Y</span><input id="scout-y" type="text" inputmode="numeric" placeholder="0" autocomplete="off"></label>
+        <div class="nearest" id="scout-nearest">Введите координаты цели</div>
+        <button class="btn primary" type="button" id="scout-add">Добавить координаты</button>
+        <p class="form-error" hidden></p>
+        <p class="mine-status" id="scout-status"></p>
+      </form>
+
+      <div class="section-head">
+        <h2>Разведки <span class="count" id="count-scouts">0</span></h2>
+        <p>Отметьте галочками, что показала разведка, и нажмите ✓ — замок уйдёт во вкладку «Замки» с этими характеристиками.</p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Дата</th>
+              <th>Координаты</th>
+              <th>Откуда</th>
+              <th class="num">До моего</th>
+              <th class="center">Армия</th>
+              <th class="center">Помойка</th>
+              <th class="center">В потенциальные</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="tbody-scouts"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ЗАМКИ -->
+    <section class="panel" id="panel-castles">
+      <div class="section-head">
+        <h2>Новый замок</h2>
+        <p>Замки сгруппированы по ближайшему вашему замку — каждый замок попадает ровно в одну группу.</p>
+      </div>
+      <form class="add-form" data-kind="castles"></form>
+
+      <details class="bulk">
+        <summary>Загрузить список координат</summary>
+        <div class="bulk-body">
+          <p class="bulk-hint">
+            Вставьте координаты через пробел или с новой строки: <code>12:34</code>, <code>12 34</code> или <code>12,34</code>.
+            Рядом можно написать комментарий — слова <b>армия</b>, <b>помойка</b>, <b>потенциал</b> станут метками,
+            остальной текст уйдёт в комментарий. Дубликаты пропускаются.
+          </p>
+          <textarea id="bulk-input" rows="6" placeholder="12:34 помойка&#10;56:78 армия, стены 10&#10;90:12 потенциал оазис рядом&#10;15:20 21:22"></textarea>
+          <div class="bulk-actions">
+            <button class="btn primary" type="button" id="bulk-add">Загрузить в список</button>
+            <button class="btn ghost" type="button" id="bulk-clear">Очистить поле</button>
+          </div>
+          <p class="mine-status" id="bulk-status"></p>
+        </div>
+      </details>
+
+      <div class="legend">
+        <span class="legend-item"><i class="dot dot-mine"></i> мой замок</span>
+        <span class="legend-item"><i class="dot dot-trash"></i> помойка</span>
+        <span class="legend-item"><i class="dot dot-potential"></i> потенциальный</span>
+        <span class="legend-item"><i class="dot dot-army"></i> армия</span>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th class="num">№</th>
+              <th>Координаты</th>
+              <th>Игрок</th>
+              <th>Комментарий</th>
+              <th>Метки</th>
+              <th class="num">До моего</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="tbody-castles"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- МОИ ЗАМКИ -->
+    <section class="panel" id="panel-mine">
+      <div class="section-head">
+        <h2>Новый мой замок</h2>
+        <p>От них считается расстояние до всех остальных точек.</p>
+      </div>
+      <form class="add-form" id="form-mine">
+        <label class="field wide"><span>Название</span><input id="mine-name" type="text" placeholder="Столица" autocomplete="off"></label>
+        <label class="field narrow"><span>X</span><input id="mine-x" type="text" inputmode="numeric" placeholder="0" autocomplete="off"></label>
+        <label class="field narrow"><span>Y</span><input id="mine-y" type="text" inputmode="numeric" placeholder="0" autocomplete="off"></label>
+        <label class="field wide"><span>Заметка</span><input id="mine-note" type="text" placeholder="необязательно" autocomplete="off"></label>
+        <button class="btn primary" type="button" id="mine-add">Добавить замок</button>
+        <p class="form-error" hidden></p>
+        <p class="mine-status" id="mine-status"></p>
+      </form>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Имя</th>
+              <th>Координаты</th>
+              <th>Заметка</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="tbody-mine"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ПОТЕНЦИАЛЬНЫЕ -->
+    <section class="panel" id="panel-candidates">
+      <div class="section-head">
+        <h2>Новый потенциальный замок</h2>
+        <p>Места, которые стоит проверить или занять.</p>
+      </div>
+      <form class="add-form" id="form-candidate">
+        <label class="field narrow"><span>X</span><input id="cand-x" type="text" inputmode="numeric" placeholder="0" autocomplete="off"></label>
+        <label class="field narrow"><span>Y</span><input id="cand-y" type="text" inputmode="numeric" placeholder="0" autocomplete="off"></label>
+        <label class="check"><input type="checkbox" id="cand-portal"> Портал 50 лвл</label>
+        <label class="check"><input type="checkbox" id="cand-oases"> Оазисы рядом</label>
+        <button class="btn primary" type="button" id="cand-add">Добавить замок</button>
+        <p class="form-error" hidden></p>
+        <p class="mine-status" id="cand-status"></p>
+      </form>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Координаты</th>
+              <th>Признаки</th>
+              <th class="num">До моего</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="tbody-candidates"></tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+
+  <datalist id="mine-names"></datalist>
+</div>
+
+<div class="modal" id="modal-edit" hidden>
+  <div class="modal-card small">
+    <header class="modal-head">
+      <h2 id="edit-title">Изменить</h2>
+      <button class="icon-btn" type="button" data-close title="Закрыть">✕</button>
+    </header>
+    <form id="edit-form" class="edit-form"></form>
+  </div>
+</div>
+
+<div class="modal" id="modal-sync" hidden>
+  <div class="modal-card small">
+    <header class="modal-head">
+      <h2>☁ Синхронизация</h2>
+      <button class="icon-btn" type="button" data-close title="Закрыть">✕</button>
+    </header>
+    <div class="sync-body">
+      <p class="sync-hint">
+        Бесплатное облако для базы. Заполните один раз на каждом устройстве — и данные будут одинаковыми везде.
+      </p>
+
+      <label class="field">
+        <span>Сервис</span>
+        <select id="sync-provider">
+          <option value="jsonbin">JSONBin.io (бесплатно, 10 000 запросов/мес)</option>
+          <option value="custom">Свой адрес (любой REST, JSON)</option>
+        </select>
+      </label>
+
+      <div id="sync-jsonbin-fields">
+        <label class="field">
+          <span>Ключ доступа (X-Master-Key)</span>
+          <input id="sync-key" type="password" placeholder="$2b$10$..." autocomplete="off">
+        </label>
+        <label class="field">
+          <span>ID хранилища</span>
+          <input id="sync-bin" type="text" placeholder="создастся кнопкой ниже" autocomplete="off">
+        </label>
+      </div>
+
+      <label class="field" id="sync-custom-field" hidden>
+        <span>Адрес хранилища</span>
+        <input id="sync-url" type="text" placeholder="https://..." autocomplete="off">
+      </label>
+
+      <label class="check"><input type="checkbox" id="sync-auto"> Автосохранение на сервер после каждого изменения</label>
+
+      <div class="sync-actions">
+        <button class="btn primary" type="button" id="sync-create">Создать хранилище</button>
+        <button class="btn" type="button" id="sync-push">Отправить на сервер</button>
+        <button class="btn" type="button" id="sync-pull">Загрузить с сервера</button>
+      </div>
+
+      <p class="sync-status" id="sync-status"></p>
+
+      <details class="sync-help">
+        <summary>Как получить ключ JSONBin</summary>
+        <ol>
+          <li>Откройте <b>jsonbin.io</b> и зарегистрируйтесь (бесплатно).</li>
+          <li>В разделе <b>API Keys</b> скопируйте <b>X-Master-Key</b>.</li>
+          <li>Вставьте ключ в поле выше и нажмите <b>«Создать хранилище»</b>.</li>
+          <li>Полученный ID сохранится сам — на другом устройстве вставьте тот же ключ и ID.</li>
+        </ol>
+      </details>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="modal-raw" hidden>
+  <div class="modal-card">
+    <header class="modal-head">
+      <h2>Данные базы</h2>
+      <button class="icon-btn" type="button" id="btn-close-raw" title="Закрыть">✕</button>
+    </header>
+    <pre id="raw-json"></pre>
+    <footer class="modal-foot">
+      <button class="btn" id="btn-copy-raw">Копировать</button>
+      <button class="btn" id="btn-download-raw">Скачать JSON</button>
+      <button class="btn ghost" id="btn-demo-raw">Загрузить пример</button>
+      <button class="btn danger" id="btn-clear-all">Очистить всё</button>
+    </footer>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script type="module" src="src/app.js"></script>
+</body>
+</html>
