@@ -82,6 +82,8 @@ function normalize(kind, raw) {
         army: Boolean(raw.army) || legacy.includes('армия'),
         trash: Boolean(raw.trash) || legacy.includes('помойка'),
         potential: Boolean(raw.potential) || legacy.includes('потенциальный'),
+        portal: Boolean(raw.portal),
+        oases: Boolean(raw.oases),
       };
     }
     case 'mine':
@@ -117,6 +119,37 @@ function applyState(raw) {
     const list = Array.isArray(raw[key]) ? raw[key] : [];
     state[key] = list.map((item) => normalize(key, item)).filter(Boolean);
   }
+
+  // Потенциальные замки живут в общем списке замков с меткой «потенциальный».
+  if (state.candidates.length) {
+    for (const c of state.candidates) {
+      const existing = state.castles.find((k) => k.x === c.x && k.y === c.y);
+      if (existing) {
+        existing.potential = true;
+        existing.portal = existing.portal || c.portal;
+        existing.oases = existing.oases || c.oases;
+      } else {
+        state.castles.push({
+          id: c.id,
+          x: c.x,
+          y: c.y,
+          player: '',
+          comment: '',
+          army: false,
+          trash: false,
+          potential: true,
+          portal: c.portal,
+          oases: c.oases,
+        });
+      }
+    }
+    state.candidates = [];
+  }
+}
+
+// Потенциальные замки — это те же записи, что и в «Замках», только с меткой.
+function listFor(kind) {
+  return kind === 'candidates' ? state.castles : state[kind];
 }
 
 /* ---------- хранилище ---------- */
@@ -441,13 +474,13 @@ function renderScouts() {
   tbody.innerHTML = rows
     .map(
       (r) => `<tr class="pending">
-      <td class="coords">${r.date ? esc(r.date) : dash()}</td>
-      <td class="coords">${r.x}:${r.y}</td>
-      <td>${r.from ? esc(r.from) : dash()}</td>
-      <td class="num">${r.dist === null || r.dist === undefined ? '—' : fmtDist(r.dist)}</td>
-      <td class="center">${box(r, 'army')}</td>
-      <td class="center">${box(r, 'trash')}</td>
-      <td class="center">${box(r, 'potential')}</td>
+      <td class="coords" data-label="Дата">${r.date ? esc(r.date) : dash()}</td>
+      <td class="coords" data-label="Координаты">${r.x}:${r.y}</td>
+      <td data-label="Откуда">${r.from ? esc(r.from) : dash()}</td>
+      <td class="num" data-label="До моего">${r.dist === null || r.dist === undefined ? '—' : fmtDist(r.dist)}</td>
+      <td class="center" data-label="Армия">${box(r, 'army')}</td>
+      <td class="center" data-label="Помойка">${box(r, 'trash')}</td>
+      <td class="center" data-label="В потенциальные">${box(r, 'potential')}</td>
       <td class="actions">${rowActions(
         'scouts',
         r.id,
@@ -539,12 +572,12 @@ function renderCastles() {
           )}</div>`;
 
       return `<tr class="${castleRowClass(r)}">
-      <td class="num">${i + 1}</td>
-      <td class="coords">${r.x}:${r.y}</td>
-      <td>${player}</td>
-      <td class="cell-edit">${commentCell}</td>
-      <td>${tagsCell}</td>
-      <td class="num">${r.isMine ? '0.0' : r.near ? fmtDist(r.near.d) : '—'}</td>
+      <td class="num" data-label="№">${i + 1}</td>
+      <td class="coords" data-label="Координаты">${r.x}:${r.y}</td>
+      <td data-label="Игрок">${player}</td>
+      <td class="cell-edit" data-label="Комментарий">${commentCell}</td>
+      <td data-label="Метки">${tagsCell}</td>
+      <td class="num" data-label="До моего">${r.isMine ? '0.0' : r.near ? fmtDist(r.near.d) : '—'}</td>
       <td class="actions">${rowActions(r.kind, r.id)}</td>
     </tr>`;
   };
@@ -600,9 +633,9 @@ function renderMine() {
   tbody.innerHTML = state.mine
     .map(
       (r) => `<tr>
-      <td class="strong">${esc(r.name)}</td>
-      <td class="coords">${r.x}:${r.y}</td>
-      <td>${r.note ? esc(r.note) : dash()}</td>
+      <td class="strong" data-label="Имя">${esc(r.name)}</td>
+      <td class="coords" data-label="Координаты">${r.x}:${r.y}</td>
+      <td data-label="Заметка">${r.note ? esc(r.note) : dash()}</td>
       <td class="actions">${rowActions('mine', r.id)}</td>
     </tr>`,
     )
@@ -619,23 +652,24 @@ function candidateSigns(r) {
 }
 
 function renderCandidates() {
-  let rows = state.candidates.map((c) => ({ ...c, near: nearestMine(c) }));
-  rows = rows.filter((r) => matches(`${r.x}:${r.y} ${candidateSigns(r).join(' ')}`));
-  sortRows(rows, 'candidates');
+  const rows = state.castles
+    .filter((c) => c.potential)
+    .map((c) => ({ ...c, near: nearestMine(c) }))
+    .sort((a, b) => (a.near ? a.near.d : Infinity) - (b.near ? b.near.d : Infinity) || a.x - b.x || a.y - b.y);
 
   const tbody = $('#tbody-candidates');
   if (!tbody) return;
   if (!rows.length) {
-    tbody.innerHTML = emptyRow(4, state.candidates.length ? 'Ничего не найдено по фильтру.' : 'Замков пока нет — добавьте первый.');
+    tbody.innerHTML = emptyRow(4, 'Потенциальных замков нет — добавьте первый.');
     return;
   }
 
   tbody.innerHTML = rows
     .map(
       (r) => `<tr class="${rowClass(r.near)}">
-      <td class="coords">${r.x}:${r.y}</td>
-      <td>${chips(candidateSigns(r))}</td>
-      <td class="num">${r.near ? fmtDist(r.near.d) : '—'}</td>
+      <td class="coords" data-label="Координаты">${r.x}:${r.y}</td>
+      <td data-label="Признаки">${chips(candidateSigns(r))}</td>
+      <td class="num" data-label="До моего">${r.near ? fmtDist(r.near.d) : '—'}</td>
       <td class="actions">${rowActions('candidates', r.id)}</td>
     </tr>`,
     )
@@ -682,7 +716,7 @@ function renderCounts() {
   };
   set('#count-castles', state.castles.length);
   set('#count-mine', state.mine.length);
-  set('#count-candidates', state.candidates.length);
+  set('#count-candidates', state.castles.filter((c) => c.potential).length);
   set('#count-targets', state.targets.length);
   set('#count-scouts', state.scouts.length);
   set('#count-scout', state.scouts.length);
@@ -838,13 +872,27 @@ function addCandidate() {
     return;
   }
 
-  state.candidates.push({
-    id: uid(),
-    x,
-    y,
-    portal: Boolean(portalEl && portalEl.checked),
-    oases: Boolean(oasesEl && oasesEl.checked),
-  });
+  const existing = state.castles.find((c) => c.x === x && c.y === y);
+
+  if (existing) {
+    existing.potential = true;
+    existing.portal = Boolean(portalEl && portalEl.checked);
+    existing.oases = Boolean(oasesEl && oasesEl.checked);
+  } else {
+    state.castles.push({
+      id: uid(),
+      x,
+      y,
+      player: '',
+      comment: '',
+      army: false,
+      trash: false,
+      potential: true,
+      portal: Boolean(portalEl && portalEl.checked),
+      oases: Boolean(oasesEl && oasesEl.checked),
+    });
+  }
+
   saveState();
   renderAll();
 
@@ -854,7 +902,8 @@ function addCandidate() {
   if (oasesEl) oasesEl.checked = false;
   xEl.focus();
 
-  if (statusEl) statusEl.textContent = `Добавлено: ${x}:${y}. Всего замков: ${state.candidates.length}.`;
+  const total = state.castles.filter((c) => c.potential).length;
+  if (statusEl) statusEl.textContent = `Добавлено: ${x}:${y}. Всего потенциальных: ${total}.`;
   toast(`Замок ${x}:${y} добавлен`);
 }
 
@@ -1094,14 +1143,9 @@ function confirmScout(id) {
       army: Boolean(s.army),
       trash: Boolean(s.trash),
       potential: Boolean(s.potential),
+      portal: false,
+      oases: false,
     });
-  }
-
-  if (s.potential) {
-    const inCandidates = state.candidates.some((c) => c.x === s.x && c.y === s.y);
-    if (!inCandidates) {
-      state.candidates.push({ id: uid(), x: s.x, y: s.y, portal: false, oases: false });
-    }
   }
 
   state.scouts.splice(idx, 1);
@@ -1120,7 +1164,7 @@ function confirmScout(id) {
 let editCtx = null;
 
 function openEdit(kind, id) {
-  const item = state[kind].find((i) => i.id === id);
+  const item = listFor(kind).find((i) => i.id === id);
   if (!item) return;
 
   const schema = SCHEMAS[kind];
@@ -1154,7 +1198,7 @@ function saveEdit() {
   if (!editCtx) return;
 
   const { kind, id } = editCtx;
-  const item = state[kind].find((i) => i.id === id);
+  const item = listFor(kind).find((i) => i.id === id);
   if (!item) return;
 
   const form = $('#edit-form');
@@ -1177,7 +1221,7 @@ function saveEdit() {
 /* ---------- действия в строках ---------- */
 
 function onRowAction(act, kind, id) {
-  const list = state[kind];
+  const list = listFor(kind);
   if (!Array.isArray(list)) return;
 
   if (act === 'edit') {
