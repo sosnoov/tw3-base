@@ -201,6 +201,55 @@ function clearStore() {
   }
 }
 
+/* ---------- резервная копия ---------- */
+
+const BACKUP_KEY = 'tw3-castle-db-backup';
+
+// Копия текущего состояния перед опасной операцией (загрузка с сервера, импорт).
+function backupLocal() {
+  if (!storageAvailable) return;
+  try {
+    localStorage.setItem(BACKUP_KEY, JSON.stringify(snapshot()));
+  } catch (err) {
+    /* нет места */
+  }
+}
+
+function restoreBackup() {
+  if (!storageAvailable) return false;
+  try {
+    const raw = localStorage.getItem(BACKUP_KEY);
+    if (!raw) return false;
+    applyState(JSON.parse(raw));
+    saveState();
+    renderAll();
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+function backupStatus(msg, kind) {
+  const el = $('#backup-status');
+  if (!el) return;
+  el.textContent = msg;
+  el.className = 'sync-status' + (kind ? ` ${kind}` : '');
+}
+
+function backupDownload() {
+  const blob = new Blob([serialize()], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `baza-zamkov_${stamp()}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  backupStatus('Копия скачана', 'ok');
+  toast('Копия скачана');
+}
+
 /* ---------- геометрия ---------- */
 
 function dist(a, b) {
@@ -1525,6 +1574,8 @@ async function syncPull(manual) {
   sync.busy = true;
   if (manual) syncStatus('Загружаю с сервера…');
 
+  let needPush = false;
+
   try {
     const url = sync.provider === 'jsonbin' ? `https://api.jsonbin.io/v3/b/${sync.binId}/latest` : sync.url;
     const data = await syncRequest('GET', url);
@@ -1532,8 +1583,21 @@ async function syncPull(manual) {
 
     const remoteAt = Number(payload && payload.updatedAt) || 0;
 
+    // Защита: пустой сервер не должен затирать локальные данные.
+    const remoteEmpty =
+      !payload || KEYS.every((k) => !Array.isArray(payload[k]) || payload[k].length === 0);
+    const localEmpty = isEmpty();
+
+    if (remoteEmpty && !localEmpty) {
+      needPush = true;
+      syncStatus('На сервере пусто — ваши данные сохранены и отправлены на сервер', 'ok');
+      if (manual) toast('Данные не тронуты, отправлены на сервер');
+      return false;
+    }
+
     // Принудительная загрузка — всегда. Автоматическая — только если сервер новее.
     if (manual || remoteAt > lastChangeAt) {
+      backupLocal();
       applyState(payload);
       lastChangeAt = remoteAt || Date.now();
       saveLocal();
@@ -1554,6 +1618,7 @@ async function syncPull(manual) {
     return false;
   } finally {
     sync.busy = false;
+    if (needPush) syncPush(true);
   }
 }
 
@@ -1886,6 +1951,48 @@ function init() {
     });
   }
 
+  /* --- резервная копия --- */
+  const backupSave = $('#backup-save');
+  if (backupSave) backupSave.addEventListener('click', () => backupDownload());
+
+  const backupRestoreBtn = $('#backup-restore');
+  if (backupRestoreBtn) {
+    backupRestoreBtn.addEventListener('click', () => {
+      if (restoreBackup()) {
+        backupStatus('Восстановлена предыдущая версия данных', 'ok');
+        toast('Данные восстановлены');
+      } else {
+        backupStatus('Предыдущей версии нет', 'err');
+      }
+    });
+  }
+
+  const backupLoad = $('#backup-load');
+  if (backupLoad) {
+    backupLoad.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(String(reader.result));
+          backupLocal();
+          applyState(parsed);
+          saveState();
+          renderAll();
+          backupStatus('Копия загружена', 'ok');
+          toast('Данные восстановлены из файла');
+        } catch (err) {
+          backupStatus('Не удалось прочитать файл', 'err');
+          toast('Файл повреждён или это не JSON');
+        }
+      };
+      reader.readAsText(file);
+      e.target.value = '';
+    });
+  }
+
   const syncCreateBtn = $('#sync-create');
   if (syncCreateBtn) syncCreateBtn.addEventListener('click', () => syncCreate());
 
@@ -1917,6 +2024,11 @@ function init() {
   const saved = loadState();
   applyState(saved || emptyState());
   if (saved && Number(saved.updatedAt)) lastChangeAt = Number(saved.updatedAt);
+
+  // Если данные пропали, но есть локальная копия — возвращаем её.
+  if (isEmpty() && restoreBackup()) {
+    toast('Данные восстановлены из локальной копии');
+  }
 
   renderAll();
 

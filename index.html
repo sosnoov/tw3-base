@@ -245,6 +245,21 @@
 
       <p class="sync-status" id="sync-status"></p>
 
+      <details class="sync-help" open>
+        <summary>Резервная копия</summary>
+        <p class="sync-hint" style="margin:8px 0">
+          Скачайте файл перед обновлением приложения или важными правками. Восстановление заменит текущие данные.
+        </p>
+        <div class="sync-actions">
+          <button class="btn" type="button" id="backup-save">Скачать копию</button>
+          <label class="btn file-btn">Загрузить копию
+            <input type="file" id="backup-load" accept=".json,application/json" hidden>
+          </label>
+          <button class="btn ghost" type="button" id="backup-restore">Вернуть прошлое</button>
+        </div>
+        <p class="sync-status" id="backup-status"></p>
+      </details>
+
       <details class="sync-help">
         <summary>Как получить ключ JSONBin</summary>
         <ol>
