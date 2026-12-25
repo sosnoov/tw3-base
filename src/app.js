@@ -312,7 +312,7 @@ const SCHEMAS = {
 
 /* ---------- утилиты ---------- */
 
-const ui = { tab: 'scout', search: '', sort: 'dist', radius: 10, radiusOn: false };
+const ui = { tab: 'scout', search: '', sort: 'dist', radius: 10, radiusOn: false, collapsed: new Set() };
 
 function today() {
   const d = new Date();
@@ -585,17 +585,25 @@ function renderCastles() {
   let html = '';
   let counter = 0;
 
-  const groupHead = (title, sub, mineId, count) => `<tr class="group-mine"><td colspan="7">
+  const groupHead = (title, sub, mineId, count) => {
+    const isCollapsed = mineId ? ui.collapsed.has(mineId) : false;
+    return `<tr class="group-mine${isCollapsed ? ' is-collapsed' : ''}"${
+      mineId ? ` data-group="${mineId}"` : ''
+    }><td colspan="7">
       <div class="group-head">
+        ${mineId ? '<span class="group-toggle" aria-hidden="true">▾</span>' : ''}
         <span class="group-title">${title}</span>
         <span class="group-sub">${sub}</span>
         <span class="group-count">${count}</span>
         ${mineId ? `<span class="group-actions">${rowActions('mine', mineId)}</span>` : ''}
       </div>
     </td></tr>`;
+  };
 
   for (const g of groups) {
     html += groupHead(esc(g.mine.name), `${g.mine.x}:${g.mine.y}`, g.mine.id, g.rows.length);
+
+    if (ui.collapsed.has(g.mine.id)) continue;
 
     if (!g.rows.length) {
       html += '<tr class="empty"><td colspan="7">Ближайших замков нет</td></tr>';
@@ -1627,6 +1635,25 @@ function init() {
     });
   }
 
+  /* --- замки: свернуть / развернуть все группы --- */
+  const collapseAll = $('#groups-collapse');
+  if (collapseAll) {
+    collapseAll.addEventListener('click', (e) => {
+      e.preventDefault();
+      ui.collapsed = new Set(state.mine.map((m) => m.id));
+      renderCastles();
+    });
+  }
+
+  const expandAll = $('#groups-expand');
+  if (expandAll) {
+    expandAll.addEventListener('click', (e) => {
+      e.preventDefault();
+      ui.collapsed = new Set();
+      renderCastles();
+    });
+  }
+
   /* --- замки: массовая загрузка координат --- */
   const bulkAdd = $('#bulk-add');
   if (bulkAdd) {
@@ -1740,6 +1767,16 @@ function init() {
     if (e.target.closest('#edit-save')) {
       e.preventDefault();
       saveEdit();
+      return;
+    }
+
+    // Сворачивание группы по моему замку.
+    const groupRow = e.target.closest('tr.group-mine[data-group]');
+    if (groupRow && !e.target.closest('[data-act]')) {
+      const id = groupRow.dataset.group;
+      if (ui.collapsed.has(id)) ui.collapsed.delete(id);
+      else ui.collapsed.add(id);
+      renderCastles();
       return;
     }
 
