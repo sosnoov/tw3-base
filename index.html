@@ -26,6 +26,8 @@
     <button class="tab" data-tab="castles">Замки <span class="count" id="count-castles">0</span></button>
     <button class="tab" data-tab="mine">Мои замки <span class="count" id="count-mine">0</span></button>
     <button class="tab" data-tab="candidates">Потенциальные замки <span class="count" id="count-candidates">0</span></button>
+    <button class="tab" data-tab="check">Проверка</button>
+    <button class="tab" data-tab="map">Карта</button>
   </nav>
 
   <main>
@@ -41,6 +43,7 @@
         <label class="field narrow"><span>X</span><input id="scout-x" type="text" inputmode="numeric" placeholder="0" autocomplete="off"></label>
         <label class="field narrow"><span>Y</span><input id="scout-y" type="text" inputmode="numeric" placeholder="0" autocomplete="off"></label>
         <div class="nearest" id="scout-nearest">Введите координаты цели</div>
+        <div class="dupe" id="scout-dupe" hidden></div>
         <button class="btn primary" type="button" id="scout-add">Добавить координаты</button>
         <p class="form-error" hidden></p>
         <p class="mine-status" id="scout-status"></p>
@@ -182,6 +185,86 @@
           </thead>
           <tbody id="tbody-candidates"></tbody>
         </table>
+      </div>
+    </section>
+
+    <!-- ПРОВЕРКА -->
+    <section class="panel" id="panel-check">
+      <div class="section-head">
+        <h2>🎯 Проверка захвата оазисов</h2>
+        <p>Оазис можно захватить в пределах 5 клеток от замка; по одной линии — до 6 клеток.</p>
+      </div>
+
+      <div class="check-controls">
+        <label class="field wide"><span>Мой замок</span><select id="check-castle"></select></label>
+        <label class="field narrow"><span>X</span><input id="check-x" type="text" inputmode="numeric" placeholder="0" autocomplete="off"></label>
+        <label class="field narrow"><span>Y</span><input id="check-y" type="text" inputmode="numeric" placeholder="0" autocomplete="off"></label>
+        <label class="field narrow"><span>Лимит: линия</span><input id="check-line" type="text" inputmode="numeric" value="6" autocomplete="off"></label>
+        <label class="field narrow"><span>Лимит: диагональ</span><input id="check-diag" type="text" inputmode="numeric" value="5" autocomplete="off"></label>
+      </div>
+
+      <div class="oasis-list">
+        <div class="oasis-row">
+          <span class="oasis-num">1</span>
+          <label class="field narrow"><span>X</span><input id="oasis-1-x" type="text" inputmode="numeric" placeholder="0" autocomplete="off"></label>
+          <label class="field narrow"><span>Y</span><input id="oasis-1-y" type="text" inputmode="numeric" placeholder="0" autocomplete="off"></label>
+          <div class="oasis-res" id="oasis-1-res">—</div>
+        </div>
+        <div class="oasis-row">
+          <span class="oasis-num">2</span>
+          <label class="field narrow"><span>X</span><input id="oasis-2-x" type="text" inputmode="numeric" placeholder="0" autocomplete="off"></label>
+          <label class="field narrow"><span>Y</span><input id="oasis-2-y" type="text" inputmode="numeric" placeholder="0" autocomplete="off"></label>
+          <div class="oasis-res" id="oasis-2-res">—</div>
+        </div>
+        <div class="oasis-row">
+          <span class="oasis-num">3</span>
+          <label class="field narrow"><span>X</span><input id="oasis-3-x" type="text" inputmode="numeric" placeholder="0" autocomplete="off"></label>
+          <label class="field narrow"><span>Y</span><input id="oasis-3-y" type="text" inputmode="numeric" placeholder="0" autocomplete="off"></label>
+          <div class="oasis-res" id="oasis-3-res">—</div>
+        </div>
+      </div>
+
+      <div class="check-summary" id="check-summary">Введите координаты оазисов — проверю каждый.</div>
+
+      <div class="check-map-wrap">
+        <svg id="check-map" viewBox="0 0 390 390" role="img" aria-label="Карта зоны захвата оазисов"></svg>
+        <div class="check-legend">
+          <span class="legend-item"><i class="dot dot-mine"></i> замок</span>
+          <span class="legend-item"><i class="dot dot-potential"></i> можно захватить</span>
+          <span class="legend-item"><i class="dot dot-trash"></i> слишком далеко</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- КАРТА -->
+    <section class="panel" id="panel-map">
+      <div class="section-head">
+        <h2>🗺 Карта</h2>
+        <p>Тяните мышью или пальцем, колесо мыши — масштаб. Нажмите на клетку, чтобы увидеть координаты и добавить замок.</p>
+      </div>
+
+      <div class="map-toolbar">
+        <button class="btn" type="button" id="map-zoom-in" title="Приблизить">+</button>
+        <button class="btn" type="button" id="map-zoom-out" title="Отдалить">−</button>
+        <button class="btn" type="button" id="map-fit">Показать всё</button>
+        <div class="map-pick" id="map-pick">Клетка не выбрана</div>
+      </div>
+
+      <div class="map-wrap">
+        <svg id="map-svg" preserveAspectRatio="xMidYMid meet"></svg>
+      </div>
+
+      <div class="map-actions">
+        <button class="btn primary" type="button" id="map-add-castle" disabled>Добавить замок</button>
+        <button class="btn" type="button" id="map-add-mine" disabled>Добавить мой замок</button>
+      </div>
+
+      <div class="check-legend">
+        <span class="legend-item"><i class="dot dot-mine"></i> мой замок</span>
+        <span class="legend-item"><i class="dot dot-trash"></i> помойка</span>
+        <span class="legend-item"><i class="dot dot-potential"></i> потенциальный</span>
+        <span class="legend-item"><i class="dot dot-army"></i> армия</span>
+        <span class="legend-item"><i class="dot dot-plain"></i> без метки</span>
       </div>
     </section>
 

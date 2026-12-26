@@ -733,6 +733,410 @@ function renderCandidates() {
     .join('');
 }
 
+/* ---------- проверка захвата оазисов ---------- */
+
+function checkLimits() {
+  const lineEl = $('#check-line');
+  const diagEl = $('#check-diag');
+  const line = toInt(lineEl ? lineEl.value : '');
+  const diag = toInt(diagEl ? diagEl.value : '');
+  return {
+    line: line === null ? 6 : Math.max(0, line),
+    diag: diag === null ? 5 : Math.max(0, diag),
+  };
+}
+
+// Правило: по одной линии — до 6 клеток, по диагонали — до 5.
+function oasisRule(cx, cy, ox, oy, limits) {
+  const dx = ox - cx;
+  const dy = oy - cy;
+  const adx = Math.abs(dx);
+  const ady = Math.abs(dy);
+  const d = Math.sqrt(dx * dx + dy * dy);
+  const onLine = adx === 0 || ady === 0;
+  const limit = onLine ? limits.line : limits.diag;
+  return { dx, dy, adx, ady, d, onLine, limit, ok: d <= limit + 1e-9 };
+}
+
+function readCheckCenter() {
+  const xEl = $('#check-x');
+  const yEl = $('#check-y');
+  return { x: toInt(xEl ? xEl.value : ''), y: toInt(yEl ? yEl.value : '') };
+}
+
+function readOases() {
+  const list = [];
+  for (let n = 1; n <= 3; n += 1) {
+    const xEl = $(`#oasis-${n}-x`);
+    const yEl = $(`#oasis-${n}-y`);
+    list.push({ n, x: toInt(xEl ? xEl.value : ''), y: toInt(yEl ? yEl.value : '') });
+  }
+  return list;
+}
+
+function renderCheckMap(center, oases, limits) {
+  const svg = $('#check-map');
+  if (!svg) return;
+
+  const R = 7;
+  const N = R * 2 + 1;
+  const cell = 26;
+  const size = N * cell;
+
+  svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
+
+  let out = '';
+
+  for (let j = 0; j < N; j += 1) {
+    for (let i = 0; i < N; i += 1) {
+      const dx = i - R;
+      const dy = j - R;
+      const r = oasisRule(0, 0, dx, dy, limits);
+      const fill = r.ok ? 'rgba(63,185,80,0.18)' : 'rgba(255,255,255,0.02)';
+      out += `<rect x="${i * cell}" y="${j * cell}" width="${cell}" height="${cell}" fill="${fill}" stroke="#1e2833" stroke-width="1"/>`;
+    }
+  }
+
+  // оси
+  out += `<line x1="${R * cell + cell / 2}" y1="0" x2="${R * cell + cell / 2}" y2="${size}" stroke="#2c3b4c" stroke-width="1"/>`;
+  out += `<line x1="0" y1="${R * cell + cell / 2}" x2="${size}" y2="${R * cell + cell / 2}" stroke="#2c3b4c" stroke-width="1"/>`;
+
+  // замок
+  const cxPx = R * cell + cell / 2;
+  const cyPx = R * cell + cell / 2;
+  out += `<circle cx="${cxPx}" cy="${cyPx}" r="8" fill="#388bfd"/>`;
+
+  // оазисы
+  if (center.x !== null && center.y !== null) {
+    for (const o of oases) {
+      if (o.x === null || o.y === null) continue;
+
+      const dx = o.x - center.x;
+      const dy = o.y - center.y;
+      if (Math.abs(dx) > R || Math.abs(dy) > R) continue;
+
+      const r = oasisRule(center.x, center.y, o.x, o.y, limits);
+      const px = (R + dx) * cell + cell / 2;
+      const py = (R + dy) * cell + cell / 2;
+      const color = r.ok ? '#3fb950' : '#f85149';
+
+      out += `<circle cx="${px}" cy="${py}" r="9" fill="${color}" stroke="#0d1218" stroke-width="1.5"/>`;
+      out += `<text x="${px}" y="${py + 4}" text-anchor="middle" font-size="11" font-weight="700" fill="#0d1218">${o.n}</text>`;
+    }
+  }
+
+  svg.innerHTML = out;
+}
+
+function renderCheckCastles() {
+  const sel = $('#check-castle');
+  if (!sel) return;
+
+  const current = sel.value;
+  sel.innerHTML =
+    '<option value="">— ввести вручную —</option>' +
+    state.mine.map((m) => `<option value="${m.id}">${esc(m.name)} (${m.x}:${m.y})</option>`).join('');
+
+  if (current && state.mine.some((m) => m.id === current)) sel.value = current;
+}
+
+function renderCheck() {
+  const limits = checkLimits();
+  const center = readCheckCenter();
+  const oases = readOases();
+  const hasCenter = center.x !== null && center.y !== null;
+
+  let okCount = 0;
+  let filled = 0;
+
+  for (const o of oases) {
+    const box = $(`#oasis-${o.n}-res`);
+    if (!box) continue;
+
+    if (o.x === null || o.y === null) {
+      box.className = 'oasis-res';
+      box.textContent = '—';
+      continue;
+    }
+
+    filled += 1;
+
+    if (!hasCenter) {
+      box.className = 'oasis-res';
+      box.textContent = 'укажите замок';
+      continue;
+    }
+
+    const r = oasisRule(center.x, center.y, o.x, o.y, limits);
+    if (r.ok) okCount += 1;
+
+    const kind = r.onLine ? 'по линии' : 'по диагонали';
+    box.className = `oasis-res ${r.ok ? 'ok' : 'bad'}`;
+    box.innerHTML = `<b>${r.ok ? 'можно захватить' : 'слишком далеко'}</b><span>${fmtDist(r.d)} кл. · ${kind}, лимит ${r.limit}</span>`;
+  }
+
+  const summary = $('#check-summary');
+  if (summary) {
+    if (!filled) {
+      summary.className = 'check-summary';
+      summary.textContent = 'Введите координаты оазисов — проверю каждый.';
+    } else if (!hasCenter) {
+      summary.className = 'check-summary warn';
+      summary.textContent = 'Сначала укажите свой замок.';
+    } else if (okCount === filled) {
+      summary.className = 'check-summary ok';
+      summary.textContent = `Все оазисы в зоне захвата — ${okCount} из ${filled}.`;
+    } else if (okCount === 0) {
+      summary.className = 'check-summary bad';
+      summary.textContent = `Ни один оазис не в зоне захвата — 0 из ${filled}.`;
+    } else {
+      summary.className = 'check-summary warn';
+      summary.textContent = `Можно захватить ${okCount} из ${filled}.`;
+    }
+  }
+
+  renderCheckMap(center, oases, limits);
+}
+
+/* ---------- карта ---------- */
+
+const mapView = { x: -20, y: -20, size: 60, selected: null };
+
+function mapSvgEl() {
+  return $('#map-svg');
+}
+
+function mapPointFromEvent(svg, clientX, clientY) {
+  const rect = svg.getBoundingClientRect();
+  if (!rect.width || !rect.height) return { x: 0, y: 0 };
+  const px = (clientX - rect.left) / rect.width;
+  const py = (clientY - rect.top) / rect.height;
+  return { x: mapView.x + px * mapView.size, y: mapView.y + py * mapView.size };
+}
+
+function mapGridStep(size) {
+  if (size > 400) return 50;
+  if (size > 160) return 20;
+  if (size > 70) return 10;
+  if (size > 30) return 5;
+  return 1;
+}
+
+function mapColor(c) {
+  if (c.trash) return '#f85149';
+  if (c.potential) return '#3fb950';
+  if (c.army) return '#f08c29';
+  return '#8b9bb0';
+}
+
+function renderMap() {
+  const svg = mapSvgEl();
+  if (!svg) return;
+
+  const { x, y, size } = mapView;
+  svg.setAttribute('viewBox', `${x} ${y} ${size} ${size}`);
+
+  const step = mapGridStep(size);
+  const startX = Math.floor(x / step) * step;
+  const startY = Math.floor(y / step) * step;
+  const endX = x + size;
+  const endY = y + size;
+
+  const stroke = size > 200 ? 0.5 : 0.15;
+  const fontSize = size / 45;
+  const r = size / 70;
+
+  let out = `<rect x="${x}" y="${y}" width="${size}" height="${size}" fill="#0f161e"/>`;
+
+  // сетка
+  for (let gx = startX; gx <= endX; gx += step) {
+    const major = gx % (step * 5) === 0;
+    out += `<line x1="${gx}" y1="${y}" x2="${gx}" y2="${endY}" stroke="${major ? '#2c3b4c' : '#1b2531'}" stroke-width="${
+      major ? stroke * 2 : stroke
+    }" vector-effect="non-scaling-stroke"/>`;
+  }
+  for (let gy = startY; gy <= endY; gy += step) {
+    const major = gy % (step * 5) === 0;
+    out += `<line x1="${x}" y1="${gy}" x2="${endX}" y2="${gy}" stroke="${major ? '#2c3b4c' : '#1b2531'}" stroke-width="${
+      major ? stroke * 2 : stroke
+    }" vector-effect="non-scaling-stroke"/>`;
+  }
+
+  // оси
+  out += `<line x1="0" y1="${y}" x2="0" y2="${endY}" stroke="#3d5166" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
+  out += `<line x1="${x}" y1="0" x2="${endX}" y2="0" stroke="#3d5166" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
+
+  // подписи координат
+  const labelStep = step * 5;
+  for (let gx = Math.floor(x / labelStep) * labelStep; gx <= endX; gx += labelStep) {
+    out += `<text x="${gx + size / 200}" y="${y + fontSize * 1.2}" font-size="${fontSize}" fill="#5c6b7d">${gx}</text>`;
+  }
+  for (let gy = Math.floor(y / labelStep) * labelStep; gy <= endY; gy += labelStep) {
+    out += `<text x="${x + size / 200}" y="${gy - size / 200}" font-size="${fontSize}" fill="#5c6b7d">${gy}</text>`;
+  }
+
+  // выбранная клетка
+  if (mapView.selected) {
+    const s = mapView.selected;
+    out += `<rect x="${s.x}" y="${s.y}" width="1" height="1" fill="rgba(240,180,41,0.25)" stroke="#f0b429" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`;
+  }
+
+  // замки
+  for (const c of state.castles) {
+    out += `<circle cx="${c.x + 0.5}" cy="${c.y + 0.5}" r="${r}" fill="${mapColor(c)}" stroke="#0d1218" stroke-width="${
+      r / 4
+    }"/>`;
+  }
+
+  // мои замки
+  for (const m of state.mine) {
+    out += `<circle cx="${m.x + 0.5}" cy="${m.y + 0.5}" r="${r * 1.5}" fill="#388bfd" stroke="#0d1218" stroke-width="${
+      r / 3
+    }"/>`;
+    if (size < 45) {
+      out += `<text x="${m.x + 0.5}" y="${m.y + 0.5 - r * 2.2}" font-size="${fontSize}" fill="#9ecbff" text-anchor="middle">${esc(
+        m.name,
+      )}</text>`;
+    }
+  }
+
+  svg.innerHTML = out;
+}
+
+function mapUpdatePick() {
+  const box = $('#map-pick');
+  const addCastle = $('#map-add-castle');
+  const addMine = $('#map-add-mine');
+
+  if (!box) return;
+
+  if (!mapView.selected) {
+    box.textContent = 'Клетка не выбрана';
+    box.className = 'map-pick';
+    if (addCastle) addCastle.disabled = true;
+    if (addMine) addMine.disabled = true;
+    return;
+  }
+
+  const { x, y } = mapView.selected;
+  const found = findInBase(x, y);
+  const near = nearestMine({ x, y });
+
+  let text = `Клетка ${x}:${y}`;
+  if (found.mine) text += ` · ваш замок «${found.mine.name}»`;
+  else if (found.castle) text += ' · уже есть в базе';
+  if (near) text += ` · до «${near.castle.name}» ${fmtDist(near.d)} кл.`;
+
+  box.textContent = text;
+  box.className = 'map-pick active';
+
+  if (addCastle) addCastle.disabled = Boolean(found.castle || found.mine);
+  if (addMine) addMine.disabled = Boolean(found.mine);
+}
+
+function mapZoom(factor, anchorClient) {
+  const svg = mapSvgEl();
+  if (!svg) return;
+
+  const oldSize = mapView.size;
+  const newSize = Math.min(600, Math.max(8, oldSize * factor));
+  if (newSize === oldSize) return;
+
+  if (anchorClient) {
+    const rect = svg.getBoundingClientRect();
+    const px = rect.width ? (anchorClient.x - rect.left) / rect.width : 0.5;
+    const py = rect.height ? (anchorClient.y - rect.top) / rect.height : 0.5;
+    const wx = mapView.x + px * oldSize;
+    const wy = mapView.y + py * oldSize;
+    mapView.x = wx - px * newSize;
+    mapView.y = wy - py * newSize;
+  } else {
+    const cx = mapView.x + oldSize / 2;
+    const cy = mapView.y + oldSize / 2;
+    mapView.x = cx - newSize / 2;
+    mapView.y = cy - newSize / 2;
+  }
+
+  mapView.size = newSize;
+  renderMap();
+}
+
+function mapFit() {
+  const points = state.castles.concat(state.mine);
+  if (!points.length) {
+    mapView.x = -20;
+    mapView.y = -20;
+    mapView.size = 60;
+    renderMap();
+    return;
+  }
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (const p of points) {
+    minX = Math.min(minX, p.x);
+    minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x);
+    maxY = Math.max(maxY, p.y);
+  }
+
+  const pad = Math.max(4, (maxX - minX + maxY - minY) * 0.12);
+  const size = Math.max(12, Math.max(maxX - minX, maxY - minY) + pad * 2);
+
+  mapView.size = Math.min(600, size);
+  mapView.x = (minX + maxX) / 2 - mapView.size / 2;
+  mapView.y = (minY + maxY) / 2 - mapView.size / 2;
+
+  renderMap();
+}
+
+function mapAddCastle() {
+  if (!mapView.selected) return;
+  const { x, y } = mapView.selected;
+
+  if (state.castles.some((c) => c.x === x && c.y === y) || state.mine.some((m) => m.x === x && m.y === y)) {
+    toast('Эти координаты уже есть в базе');
+    return;
+  }
+
+  state.castles.push({
+    id: uid(),
+    x,
+    y,
+    player: '',
+    comment: '',
+    army: false,
+    trash: false,
+    potential: false,
+    portal: false,
+    oases: false,
+  });
+
+  saveState();
+  renderAll();
+  mapUpdatePick();
+  toast(`Замок ${x}:${y} добавлен`);
+}
+
+function mapAddMine() {
+  if (!mapView.selected) return;
+  const { x, y } = mapView.selected;
+
+  if (state.mine.some((m) => m.x === x && m.y === y)) {
+    toast('Ваш замок здесь уже есть');
+    return;
+  }
+
+  state.mine.push({ id: uid(), name: `Замок ${x}:${y}`, x, y, note: '' });
+  saveState();
+  renderAll();
+  mapUpdatePick();
+  toast(`Мой замок ${x}:${y} добавлен`);
+}
+
 /* ---------- сортировка ---------- */
 
 function labelOf(kind, r) {
@@ -793,6 +1197,10 @@ function renderAll() {
   renderCastles();
   renderMine();
   renderCandidates();
+  renderCheckCastles();
+  renderCheck();
+  renderMap();
+  mapUpdatePick();
 }
 
 /* ---------- формы добавления (общие) ---------- */
@@ -1088,14 +1496,74 @@ function bulkImport() {
 
 /* ---------- разведка: подсказка ближайшего замка ---------- */
 
-function updateScoutNearest() {
-  const box = $('#scout-nearest');
+// Ищет координаты во всей базе: замки, мои замки, список разведок.
+function findInBase(x, y) {
+  return {
+    castle: state.castles.find((c) => c.x === x && c.y === y) || null,
+    mine: state.mine.find((m) => m.x === x && m.y === y) || null,
+    scout: state.scouts.find((s) => s.x === x && s.y === y) || null,
+  };
+}
+
+function renderScoutDupe(x, y) {
+  const box = $('#scout-dupe');
   if (!box) return;
 
+  if (x === null || y === null) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+
+  const found = findInBase(x, y);
+  const parts = [];
+
+  if (found.mine) {
+    parts.push(`<b>Это ваш замок</b> «${esc(found.mine.name)}»`);
+  }
+
+  if (found.castle) {
+    const c = found.castle;
+    const tags = castleTags(c);
+    const details = [];
+
+    details.push(c.player ? `игрок: ${esc(c.player)}` : 'игрок: заброшка');
+    if (tags.length) details.push(`метки: ${tags.join(', ')}`);
+    if (c.portal) details.push('портал 50 лвл');
+    if (c.oases) details.push('оазисы рядом');
+    if (c.comment) details.push(`комментарий: ${esc(c.comment)}`);
+
+    const near = nearestMine(c);
+    if (near) details.push(`до «${esc(near.castle.name)}» ${fmtDist(near.d)} кл.`);
+
+    parts.push(`<b>Координаты уже есть в базе</b> — ${details.join('; ')}`);
+  }
+
+  if (found.scout) {
+    parts.push('<b>Уже добавлено в список разведок</b> — запись ждёт подтверждения');
+  }
+
+  if (!parts.length) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+
+  box.hidden = false;
+  box.className = 'dupe' + (found.scout ? ' dupe-warn' : ' dupe-info');
+  box.innerHTML = parts.map((p) => `<span class="dupe-line">${p}</span>`).join('');
+}
+
+function updateScoutHints() {
+  const box = $('#scout-nearest');
   const xEl = $('#scout-x');
   const yEl = $('#scout-y');
   const x = toInt(xEl ? xEl.value : '');
   const y = toInt(yEl ? yEl.value : '');
+
+  renderScoutDupe(x, y);
+
+  if (!box) return;
 
   if (x === null || y === null) {
     box.className = 'nearest';
@@ -1142,6 +1610,14 @@ function addScout() {
     return;
   }
 
+  const found = findInBase(x, y);
+
+  if (found.scout) {
+    showFormError(form, `Координаты ${x}:${y} уже есть в списке разведок — подтвердите или удалите запись.`);
+    toast('Эти координаты уже в разведках');
+    return;
+  }
+
   const near = nearestMine({ x, y });
 
   state.scouts.push({
@@ -1162,15 +1638,19 @@ function addScout() {
 
   xEl.value = '';
   yEl.value = '';
-  updateScoutNearest();
+  updateScoutHints();
   xEl.focus();
 
+  const known = found.castle || found.mine;
   if (statusEl) {
-    statusEl.textContent = near
-      ? `Добавлено: ${x}:${y}. Отправляйте разведку из «${near.castle.name}» (${fmtDist(near.d)} кл.). Результат внесите кнопкой ✓ в списке.`
+    const base = near
+      ? `Добавлено: ${x}:${y}. Отправляйте разведку из «${near.castle.name}» (${fmtDist(near.d)} кл.).`
       : `Добавлено: ${x}:${y}. Своих замков нет — откуда отправлять, не подскажу.`;
+    statusEl.textContent = known
+      ? `${base} Координаты уже были в базе — после подтверждения данные обновятся.`
+      : `${base} Результат внесите кнопкой ✓ в списке.`;
   }
-  toast(`Координаты ${x}:${y} добавлены`);
+  toast(known ? `Координаты ${x}:${y} добавлены (уже были в базе)` : `Координаты ${x}:${y} добавлены`);
 }
 
 /* ---------- разведка: подтверждение и перенос в Замки ---------- */
@@ -1700,6 +2180,147 @@ function init() {
     });
   }
 
+  /* --- карта: перетаскивание, масштаб, выбор клетки --- */
+  const mapSvg = mapSvgEl();
+  if (mapSvg) {
+    let dragging = false;
+    let moved = false;
+    let lastX = 0;
+    let lastY = 0;
+    const pointers = new Map();
+    let pinchStart = 0;
+    let pinchSize = 0;
+
+    mapSvg.addEventListener('pointerdown', (e) => {
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      mapSvg.setPointerCapture(e.pointerId);
+
+      if (pointers.size === 1) {
+        dragging = true;
+        moved = false;
+        lastX = e.clientX;
+        lastY = e.clientY;
+      } else if (pointers.size === 2) {
+        const pts = Array.from(pointers.values());
+        pinchStart = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        pinchSize = mapView.size;
+        dragging = false;
+      }
+    });
+
+    mapSvg.addEventListener('pointermove', (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (pointers.size === 2 && pinchStart > 0) {
+        const pts = Array.from(pointers.values());
+        const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        if (d > 0) {
+          const factor = pinchStart / d;
+          const target = Math.min(600, Math.max(8, pinchSize * factor));
+          const cx = mapView.x + mapView.size / 2;
+          const cy = mapView.y + mapView.size / 2;
+          mapView.size = target;
+          mapView.x = cx - target / 2;
+          mapView.y = cy - target / 2;
+          renderMap();
+        }
+        moved = true;
+        return;
+      }
+
+      if (!dragging) return;
+
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      if (Math.abs(dx) + Math.abs(dy) > 2) moved = true;
+
+      const rect = mapSvg.getBoundingClientRect();
+      if (!rect.width) return;
+
+      mapView.x -= (dx * mapView.size) / rect.width;
+      mapView.y -= (dy * mapView.size) / rect.height;
+
+      lastX = e.clientX;
+      lastY = e.clientY;
+      renderMap();
+    });
+
+    const endPointer = (e) => {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) pinchStart = 0;
+      if (pointers.size === 0) dragging = false;
+    };
+
+    mapSvg.addEventListener('pointerup', endPointer);
+    mapSvg.addEventListener('pointercancel', endPointer);
+
+    mapSvg.addEventListener('click', (e) => {
+      if (moved) {
+        moved = false;
+        return;
+      }
+      const pt = mapPointFromEvent(mapSvg, e.clientX, e.clientY);
+      mapView.selected = { x: Math.floor(pt.x), y: Math.floor(pt.y) };
+      renderMap();
+      mapUpdatePick();
+    });
+
+    mapSvg.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        mapZoom(e.deltaY > 0 ? 1.15 : 0.87, { x: e.clientX, y: e.clientY });
+      },
+      { passive: false },
+    );
+  }
+
+  const mapZoomIn = $('#map-zoom-in');
+  if (mapZoomIn) mapZoomIn.addEventListener('click', () => mapZoom(0.75));
+
+  const mapZoomOut = $('#map-zoom-out');
+  if (mapZoomOut) mapZoomOut.addEventListener('click', () => mapZoom(1.33));
+
+  const mapFitBtn = $('#map-fit');
+  if (mapFitBtn) mapFitBtn.addEventListener('click', () => mapFit());
+
+  const mapAddCastleBtn = $('#map-add-castle');
+  if (mapAddCastleBtn) mapAddCastleBtn.addEventListener('click', () => mapAddCastle());
+
+  const mapAddMineBtn = $('#map-add-mine');
+  if (mapAddMineBtn) mapAddMineBtn.addEventListener('click', () => mapAddMine());
+
+  /* --- проверка оазисов --- */
+  const checkCastle = $('#check-castle');
+  if (checkCastle) {
+    checkCastle.addEventListener('change', (e) => {
+      const m = state.mine.find((x) => x.id === e.target.value);
+      if (!m) return;
+      const xEl = $('#check-x');
+      const yEl = $('#check-y');
+      if (xEl) xEl.value = m.x;
+      if (yEl) yEl.value = m.y;
+      renderCheck();
+    });
+  }
+
+  [
+    '#check-x',
+    '#check-y',
+    '#check-line',
+    '#check-diag',
+    '#oasis-1-x',
+    '#oasis-1-y',
+    '#oasis-2-x',
+    '#oasis-2-y',
+    '#oasis-3-x',
+    '#oasis-3-y',
+  ].forEach((sel) => {
+    const el = $(sel);
+    if (el) el.addEventListener('input', renderCheck);
+  });
+
   /* --- замки: свернуть / развернуть все группы --- */
   const collapseAll = $('#groups-collapse');
   if (collapseAll) {
@@ -1758,7 +2379,7 @@ function init() {
 
   ['#scout-x', '#scout-y'].forEach((sel) => {
     const el = $(sel);
-    if (el) el.addEventListener('input', updateScoutNearest);
+    if (el) el.addEventListener('input', updateScoutHints);
   });
 
   /* --- замки: правка комментария прямо в строке --- */
@@ -2031,6 +2652,17 @@ function init() {
   }
 
   renderAll();
+
+  // На вкладке «Проверка» сразу подставляем первый свой замок.
+  const checkSel = $('#check-castle');
+  if (checkSel && state.mine.length && !checkSel.value) {
+    checkSel.value = state.mine[0].id;
+    const cx = $('#check-x');
+    const cy = $('#check-y');
+    if (cx) cx.value = state.mine[0].x;
+    if (cy) cy.value = state.mine[0].y;
+    renderCheck();
+  }
 
   // Автосинхронизация: подтягиваем сервер при запуске и включаем опрос.
   if (sync.auto && syncReady()) {
